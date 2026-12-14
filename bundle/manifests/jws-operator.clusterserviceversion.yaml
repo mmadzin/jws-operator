@@ -167,7 +167,9 @@ spec:
         path: persistentLogs.deleteClaimOnDeletion
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:booleanSwitch
-      - description: Route behaviour:[tls]hostname/NONE or empty.
+      - description: Route behaviour:[tls]hostname/NONE or empty. On OpenShift, setting
+          an explicit hostname requires the "create" permission on "routes/custom-host"
+          in the namespace; leave it empty to get a generated hostname.
         displayName: Route Hostname
         path: tlsConfig.routeHostname
       - description: Use Insights client (works only with JWS 6.1+ images)
@@ -325,6 +327,12 @@ spec:
           - jws-operator
           verbs:
           - update
+        - apiGroups:
+          - authorization.k8s.io
+          resources:
+          - subjectaccessreviews
+          verbs:
+          - create
         - apiGroups:
           - build.openshift.io
           resources:

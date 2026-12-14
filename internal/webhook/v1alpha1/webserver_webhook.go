@@ -20,13 +20,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	webserversv1alpha1 "github.com/web-servers/jws-operator/api/v1alpha1"
+	"github.com/web-servers/jws-operator/internal/controller"
 )
 
 // nolint:unused
@@ -35,8 +39,13 @@ var webserverlog = logf.Log.WithName("webserver-resource")
 
 // SetupWebServerWebhookWithManager registers the webhook for WebServer in the manager.
 func SetupWebServerWebhookWithManager(mgr ctrl.Manager) error {
+	isOpenShift := controller.IsOpenShift(mgr.GetConfig())
+	webserverlog.Info("Setting up the WebServer validating webhook", "isOpenShift", isOpenShift)
 	return ctrl.NewWebhookManagedBy(mgr, &webserversv1alpha1.WebServer{}).
-		WithValidator(&WebServerCustomValidator{}).
+		WithValidator(&WebServerCustomValidator{
+			Client:      mgr.GetClient(),
+			IsOpenShift: isOpenShift,
+		}).
 		Complete()
 }
 
@@ -53,7 +62,14 @@ func SetupWebServerWebhookWithManager(mgr ctrl.Manager) error {
 // NOTE: The +kubebuilder:object:generate=false marker prevents controller-gen from generating DeepCopy methods,
 // as this struct is used only for temporary operations and does not need to be deeply copied.
 type WebServerCustomValidator struct {
-	// TODO(user): Add more fields as needed for validation
+	// Client is used to submit SubjectAccessReviews when authorizing privileged
+	// fields such as spec.tlsConfig.routeHostname. It may be nil, in which case
+	// the authorization check fails closed.
+	Client client.Client
+	// IsOpenShift tells whether the cluster is OpenShift. The routeHostname
+	// authorization check only applies there, since Routes are only created on
+	// OpenShift.
+	IsOpenShift bool
 }
 
 type AppRegistry struct {
@@ -72,18 +88,28 @@ var registry = AppRegistry{
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type WebServer.
-func (v *WebServerCustomValidator) ValidateCreate(_ context.Context, webserver *webserversv1alpha1.WebServer) (admission.Warnings, error) {
+func (v *WebServerCustomValidator) ValidateCreate(ctx context.Context, webserver *webserversv1alpha1.WebServer) (admission.Warnings, error) {
 	webserverlog.Info("Validation for WebServer upon creation", "name", webserver.GetName())
 
 	printWebServer(webserver)
+
+	if err := v.checkRouteHostname(ctx, nil, webserver); err != nil {
+		return nil, err
+	}
+
 	return checkApplicationName(webserver)
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type WebServer.
-func (v *WebServerCustomValidator) ValidateUpdate(_ context.Context, _, webserver *webserversv1alpha1.WebServer) (admission.Warnings, error) {
+func (v *WebServerCustomValidator) ValidateUpdate(ctx context.Context, oldWebserver, webserver *webserversv1alpha1.WebServer) (admission.Warnings, error) {
 	webserverlog.Info("Validation for WebServer upon update", "name", webserver.GetName())
 
 	printWebServer(webserver)
+
+	if err := v.checkRouteHostname(ctx, oldWebserver, webserver); err != nil {
+		return nil, err
+	}
+
 	return checkApplicationName(webserver)
 }
 
@@ -101,6 +127,113 @@ func (v *WebServerCustomValidator) ValidateDelete(_ context.Context, webserver *
 	}
 
 	return nil, nil
+}
+
+// +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
+
+// customRouteHost returns the value the controller would put in route.spec.host
+// for the given WebServer, or "" when the controller generates the hostname
+// itself (via route.spec.subdomain) or creates no Route at all.
+//
+// It mirrors the controller: webserver_controller.go picks the plain or the
+// passthrough Route, and templates.go generateRoute/generateSecureRoute decide
+// whether spec.host is set.
+func customRouteHost(webserver *webserversv1alpha1.WebServer) string {
+	hostname := webserver.Spec.TLSConfig.RouteHostname
+
+	// "NONE" means no Route at all, "" means a generated subdomain.
+	if hostname == "" || hostname == "NONE" {
+		return ""
+	}
+
+	// A "tls" prefix selects the passthrough Route, whose host is the value
+	// with the "tls:" prefix stripped. Values of 3 characters or less carry no
+	// host (generateSecureRoute).
+	if strings.HasPrefix(hostname, "tls") {
+		if len(hostname) <= 3 {
+			return ""
+		}
+		return hostname[4:]
+	}
+
+	return hostname
+}
+
+// checkRouteHostname makes sure that the user submitting the WebServer is
+// allowed to pick the hostname of the Route the operator creates on their
+// behalf. The operator's service account holds "create" on
+// routes/custom-host, a privilege that namespace-scoped edit/admin
+// deliberately lack on OpenShift; without this check any user able to create a
+// WebServer could have the operator claim an arbitrary hostname on the cluster
+// router for them.
+//
+// oldWebserver is nil on creation. On update the check only runs when the
+// effective hostname changes, which mirrors how OpenShift itself authorizes
+// routes/custom-host.
+func (v *WebServerCustomValidator) checkRouteHostname(ctx context.Context, oldWebserver, webserver *webserversv1alpha1.WebServer) error {
+	// Routes, and hence custom hostnames, only exist on OpenShift.
+	if !v.IsOpenShift {
+		return nil
+	}
+
+	host := customRouteHost(webserver)
+	if host == "" {
+		return nil
+	}
+
+	// The hostname is unchanged, so it was authorized when it was first set.
+	if oldWebserver != nil && customRouteHost(oldWebserver) == host {
+		return nil
+	}
+
+	req, err := admission.RequestFromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("spec.tlsConfig.routeHostname: cannot authorize the request: %w", err)
+	}
+
+	namespace := req.Namespace
+	if namespace == "" {
+		namespace = webserver.Namespace
+	}
+
+	if v.Client == nil {
+		return errors.New("spec.tlsConfig.routeHostname: cannot authorize the request: no API client configured")
+	}
+
+	extra := make(map[string]authorizationv1.ExtraValue, len(req.UserInfo.Extra))
+	for key, value := range req.UserInfo.Extra {
+		extra[key] = authorizationv1.ExtraValue(value)
+	}
+
+	review := &authorizationv1.SubjectAccessReview{
+		Spec: authorizationv1.SubjectAccessReviewSpec{
+			User:   req.UserInfo.Username,
+			UID:    req.UserInfo.UID,
+			Groups: req.UserInfo.Groups,
+			Extra:  extra,
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace:   namespace,
+				Verb:        "create",
+				Group:       "route.openshift.io",
+				Resource:    "routes",
+				Subresource: "custom-host",
+			},
+		},
+	}
+
+	if err := v.Client.Create(ctx, review); err != nil {
+		return fmt.Errorf("spec.tlsConfig.routeHostname: cannot authorize the request: %w", err)
+	}
+
+	if !review.Status.Allowed || review.Status.Denied {
+		webserverlog.Info("Denied a WebServer setting a custom route hostname",
+			"user", req.UserInfo.Username, "namespace", namespace, "host", host, "reason", review.Status.Reason)
+		return fmt.Errorf(
+			"spec.tlsConfig.routeHostname: user %q is not allowed to set the hostname %q: it requires the \"create\" permission on \"routes/custom-host\" in the %q namespace; leave routeHostname empty to let the operator generate a hostname",
+			req.UserInfo.Username, host, namespace)
+	}
+
+	return nil
 }
 
 func printWebServer(webserver *webserversv1alpha1.WebServer) {

@@ -488,7 +488,10 @@ spec:
                       required/optional or empty.'
                     type: string
                   routeHostname:
-                    description: Route behaviour:[tls]hostname/NONE or empty.
+                    description: Route behaviour:[tls]hostname/NONE or empty. On OpenShift,
+                      setting an explicit hostname requires the "create" permission
+                      on "routes/custom-host" in the namespace; leave it empty to
+                      get a generated hostname.
                     type: string
                   tlsPassword:
                     description: TLSPassword passphrase for the key in the client.key
