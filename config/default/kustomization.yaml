@@ -18,6 +18,8 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
+# The Insights/runtimes-inventory deployment and the RBAC of its ServiceAccount.
+- ../insights
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml
 - ../webhook
@@ -40,6 +42,8 @@ patches:
 - path: manager_metrics_patch.yaml
   target:
     kind: Deployment
+    # Named, so the patch does not also hit the insights deployment.
+    name: controller-manager
 
 # Uncomment the patches line if you enable Metrics and CertManager
 # [METRICS-WITH-CERTS] To enable metrics protected with certManager, uncomment the following line.
@@ -53,6 +57,8 @@ patches:
 - path: manager_webhook_patch.yaml
   target:
     kind: Deployment
+    # Named, so the patch does not also hit the insights deployment.
+    name: controller-manager
 
 # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER' prefix.
 # Uncomment the following replacements to add the cert-manager CA injection annotations

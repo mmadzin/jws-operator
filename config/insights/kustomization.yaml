@@ -1,0 +1,12 @@
+# The Red Hat Insights / runtimes-inventory sidecar operator. It ships as a
+# second deployment with its own ServiceAccount, so that its permissions stay
+# separate from the manager's: namespaced leader-election and workload access,
+# plus cluster-wide read of the cluster version and the pull secret it reports
+# with.
+resources:
+- service_account.yaml
+- role.yaml
+- role_binding.yaml
+- cluster_role.yaml
+- cluster_role_binding.yaml
+- deployment.yaml

@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: insights
+  namespace: system
+  # These labels are copied verbatim into the CSV deployment entry, so keep them
+  # in step with the selector below.
+  labels:
+    control-plane: controller-manager
+    app.kubernetes.io/name: jws-operator-insights
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jws-operator-insights
+      control-plane: controller-manager
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: insights
+      labels:
+        control-plane: controller-manager
+        app.kubernetes.io/name: jws-operator-insights
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: insights
+        image: registry.redhat.io/rh-lightspeed-runtimes/runtimes-inventory-rhel9-operator:latest
+        args:
+        - --health-probe-bind-address=:8081
+        - --metrics-bind-address=0
+        - --leader-elect
+        env:
+        - name: RELATED_IMAGE_INSIGHTS_PROXY
+          value: registry.redhat.io/3scale-amp2/apicast-gateway-rhel8:3scale2.16
+        - name: INSIGHTS_BACKEND_DOMAIN
+          value: console.redhat.com
+        - name: USER_AGENT_PREFIX
+          value: jws-operator/0.0.1-dev
+        - name: WATCH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.annotations['olm.targetNamespaces']
+        - name: OPERATOR_NAME
+          value: jws-operator-insights
+        - name: OPERATOR_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: INSIGHTS_ENABLED
+          value: "true"
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - "ALL"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: "1"
+            memory: 256Mi
+          requests:
+            cpu: 100m
+            memory: 64Mi
+      serviceAccountName: insights
+      terminationGracePeriodSeconds: 10

@@ -18,7 +18,7 @@ metadata:
         }
       ]
     capabilities: Seamless Upgrades
-    createdAt: "2026-01-12T13:08:31Z"
+    createdAt: "2026-12-15T21:39:04Z"
     operators.operatorframework.io/builder: operator-sdk-v1.41.1
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
   name: jws-operator.v0.0.2
@@ -252,26 +252,6 @@ spec:
       - rules:
         - apiGroups:
           - ""
-          resourceNames:
-          - pull-secret
-          resources:
-          - secrets
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - config.openshift.io
-          resources:
-          - clusterversions
-          verbs:
-          - get
-          - list
-          - watch
-        serviceAccountName: jws-operator-insights
-      - rules:
-        - apiGroups:
-          - ""
           resources:
           - configmaps
           verbs:
@@ -433,6 +413,26 @@ spec:
           verbs:
           - create
         serviceAccountName: jws-operator-controller-manager
+      - rules:
+        - apiGroups:
+          - ""
+          resourceNames:
+          - pull-secret
+          resources:
+          - secrets
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - config.openshift.io
+          resources:
+          - clusterversions
+          verbs:
+          - get
+          - list
+          - watch
+        serviceAccountName: jws-operator-insights
       deployments:
       - label:
           app.kubernetes.io/managed-by: kustomize
@@ -463,16 +463,16 @@ spec:
                 command:
                 - /manager
                 env:
-                  - name: OPERATOR_NAMESPACE
-                    valueFrom:
-                      fieldRef:
-                        fieldPath: metadata.namespace
-                  - name: INSIGHTS_ENABLED
-                    value: "true"
-                  - name: WATCH_NAMESPACE
-                    valueFrom:
-                      fieldRef:
-                        fieldPath: metadata.annotations['olm.targetNamespaces']
+                - name: OPERATOR_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: INSIGHTS_ENABLED
+                  value: "true"
+                - name: WATCH_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.annotations['olm.targetNamespaces']
                 image: quay.io/mmadzin/jws-operator:latest
                 livenessProbe:
                   httpGet:
@@ -529,55 +529,55 @@ spec:
                 control-plane: controller-manager
             spec:
               containers:
-                - args:
-                    - --health-probe-bind-address=:8081
-                    - --metrics-bind-address=0
-                    - --leader-elect
-                  env:
-                    - name: RELATED_IMAGE_INSIGHTS_PROXY
-                      value: registry.redhat.io/3scale-amp2/apicast-gateway-rhel8:3scale2.16
-                    - name: INSIGHTS_BACKEND_DOMAIN
-                      value: console.redhat.com
-                    - name: USER_AGENT_PREFIX
-                      value: jws-operator/0.0.1-dev
-                    - name: WATCH_NAMESPACE
-                      valueFrom:
-                        fieldRef:
-                          fieldPath: metadata.annotations['olm.targetNamespaces']
-                    - name: OPERATOR_NAME
-                      value: jws-operator-insights
-                    - name: OPERATOR_NAMESPACE
-                      valueFrom:
-                        fieldRef:
-                          fieldPath: metadata.namespace
-                    - name: INSIGHTS_ENABLED
-                      value: "true"
-                  image: registry.redhat.io/rh-lightspeed-runtimes/runtimes-inventory-rhel9-operator:latest
-                  livenessProbe:
-                    httpGet:
-                      path: /healthz
-                      port: 8081
-                    initialDelaySeconds: 15
-                    periodSeconds: 20
-                  name: insights
-                  readinessProbe:
-                    httpGet:
-                      path: /readyz
-                      port: 8081
-                    initialDelaySeconds: 5
-                    periodSeconds: 10
-                  resources:
-                    limits:
-                      cpu: "1"
-                      memory: 256Mi
-                    requests:
-                      cpu: 100m
-                      memory: 64Mi
-                  securityContext:
-                    allowPrivilegeEscalation: false
-                    capabilities:
-                      drop:
-                        - ALL
+              - args:
+                - --health-probe-bind-address=:8081
+                - --metrics-bind-address=0
+                - --leader-elect
+                env:
+                - name: RELATED_IMAGE_INSIGHTS_PROXY
+                  value: registry.redhat.io/3scale-amp2/apicast-gateway-rhel8:3scale2.16
+                - name: INSIGHTS_BACKEND_DOMAIN
+                  value: console.redhat.com
+                - name: USER_AGENT_PREFIX
+                  value: jws-operator/0.0.1-dev
+                - name: WATCH_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.annotations['olm.targetNamespaces']
+                - name: OPERATOR_NAME
+                  value: jws-operator-insights
+                - name: OPERATOR_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: INSIGHTS_ENABLED
+                  value: "true"
+                image: registry.redhat.io/rh-lightspeed-runtimes/runtimes-inventory-rhel9-operator:latest
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: 8081
+                  initialDelaySeconds: 15
+                  periodSeconds: 20
+                name: insights
+                readinessProbe:
+                  httpGet:
+                    path: /readyz
+                    port: 8081
+                  initialDelaySeconds: 5
+                  periodSeconds: 10
+                resources:
+                  limits:
+                    cpu: "1"
+                    memory: 256Mi
+                  requests:
+                    cpu: 100m
+                    memory: 64Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                    - ALL
               securityContext:
                 runAsNonRoot: true
                 seccompProfile:
@@ -585,62 +585,6 @@ spec:
               serviceAccountName: jws-operator-insights
               terminationGracePeriodSeconds: 10
       permissions:
-      - rules:
-          - apiGroups:
-              - ""
-            resources:
-              - configmaps
-            verbs:
-              - get
-              - list
-              - watch
-              - create
-              - update
-              - patch
-              - delete
-          - apiGroups:
-              - coordination.k8s.io
-            resources:
-              - leases
-            verbs:
-              - get
-              - list
-              - watch
-              - create
-              - update
-              - patch
-              - delete
-          - apiGroups:
-              - ""
-            resources:
-              - events
-            verbs:
-              - create
-              - patch
-          - apiGroups:
-              - ""
-            resources:
-              - configmaps/finalizers
-              - secrets
-              - services
-            verbs:
-              - create
-              - get
-              - list
-              - update
-              - watch
-          - apiGroups:
-              - apps
-            resources:
-              - deployments
-              - deployments/finalizers
-            verbs:
-              - create
-              - get
-              - list
-              - update
-              - watch
-        serviceAccountName: jws-operator-insights
       - rules:
         - apiGroups:
           - ""
@@ -674,6 +618,62 @@ spec:
           - create
           - patch
         serviceAccountName: jws-operator-controller-manager
+      - rules:
+        - apiGroups:
+          - ""
+          resources:
+          - configmaps
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - coordination.k8s.io
+          resources:
+          - leases
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - ""
+          resources:
+          - events
+          verbs:
+          - create
+          - patch
+        - apiGroups:
+          - ""
+          resources:
+          - configmaps/finalizers
+          - secrets
+          - services
+          verbs:
+          - create
+          - get
+          - list
+          - update
+          - watch
+        - apiGroups:
+          - apps
+          resources:
+          - deployments
+          - deployments/finalizers
+          verbs:
+          - create
+          - get
+          - list
+          - update
+          - watch
+        serviceAccountName: jws-operator-insights
     strategy: deployment
   installModes:
   - supported: true
